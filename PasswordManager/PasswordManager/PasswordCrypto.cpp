@@ -117,7 +117,6 @@ static bool SaveMasterPasswordEnabled(bool enabled)
 }
 
 //// Read master password setup status.
-// Missing flag is treated as plaintext mode (not as an error).
 bool LoadMasterPasswordEnabled(bool& enabled)
 {
     DWORD state = 0;
@@ -199,18 +198,23 @@ static bool DeriveAesKey(const std::wstring& password,
     return BCRYPT_SUCCESS(st);
 }
 
-// REG_BINARY, format [ 'P','M','0','1' | nonce(12) | tag(16) | ciphertext ]
-// The registry value name is authenticated as AAD (not encrypted).
+
+// 레지스트리에 REG_BINARY(바이너리 데이터) 형식으로 저장합니다.
+// 저장 구조: [ PM01(4바이트) | Nonce(12바이트) | Tag(16바이트) | 암호문 ]
+//
+// 레지스트리 값의 이름(valueName)은 암호화하지 않지만,
+// valueName을 AAD(Additional Authenticated Data)로 사용하여 복호화 과정에서 변조 여부를 확인합니다.
+// The registry valueName is authenticated as AAD (not encrypted).
+// 
 // AES-256-GCM 방식으로 바이트 데이터를 암호화하거나 복호화합니다.
-// encrypt가 true이면 암호화, false이면 복호화합니다.
-// valueName은 데이터의 이름을 인증에 포함하며, 복호화 시 인증이 실패하면 false입니다.
-static bool AesGcmTransform(bool encrypt,
-    const std::array<BYTE, KEY_BYTES>& rawKey,
+// 암호화 또는 복호화에 성공하면 true, 실패하면 false를 반환합니다.
+static bool AesGcmTransform(bool encrypt, // true이면 암호화, false이면 복호화를 수행합니다.
+    const std::array<BYTE, KEY_BYTES>& rawKey, // 암호화 및 복호화에 사용할 32 바이트(256 비트) 비밀 키.
     const std::wstring& valueName,
-    const std::vector<BYTE>& input,
-    const BYTE* nonce, BYTE* tag,
-    std::vector<BYTE>& output,
-    bool* authenticationRejected = nullptr)
+    const std::vector<BYTE>& input, // 암호화할 원본 데이터 또는 복호화할 암호문.
+    const BYTE* nonce, BYTE* tag, // 암호화 또는 복호화에 사용될 12바이트 Nonce 및 암호화 시 생성 혹은 복호화 시 검증할 16바이트 인증 태그입니다.
+    std::vector<BYTE>& output, // 암호화 또는 복호화 결과를 저장할 공간.
+    bool* authenticationRejected = nullptr) // 복호화 실패의 원인이 인증 태그 불일치인지 확인하기 위한 변수
 {
     if (authenticationRejected)
         *authenticationRejected = false;
@@ -284,7 +288,7 @@ static bool AesGcmTransform(bool encrypt,
 // 
 // 비밀번호를 AES-256-GCM으로 암호화합니다.
 // 암호화할 때마다 새로운 무작위 값(Nonce)을 생성하며,
-// 암호문이 변조되지 않았는지 확인할 인증 태그도 함께 생성합니다.
+// 암호문이 변조되지 않았는지 확인할 인증 태그를 함께 생성합니다.
 // 결과는 [식별표시(PM01), Nonce, 인증 태그, 암호문] 순서로 저장합니다.
 static bool EncryptText(const std::array<BYTE, KEY_BYTES>& key,
     const std::wstring& valueName, const std::wstring& plain,
