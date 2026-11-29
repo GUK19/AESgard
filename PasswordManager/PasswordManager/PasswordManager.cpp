@@ -215,6 +215,8 @@ bool DecodeHex(
 }
 
 // Standard CRC-32 over ASCII-format registry text.
+// 마스터 암호를 설정하지 않았을 때 사용되는 함수
+// 레지스트리 문자열, 즉 일반 암호에 대한 data(password, name 등)의 CRC-32를 계산한다.
 uint32_t CalculateCrc32(const std::wstring& ascii)
 {
     uint32_t crc = 0xFFFFFFFFu;
@@ -313,6 +315,11 @@ bool SaveEntryToRegistry(
 
 
 // Load all password entries from the registry.
+// 마스터 암호가 설정 안 되었을 시 레지스트리에 평문으로 저장된 암호들을 불러오기 위해 사용되는 함수
+// REGISTRY_PATH 아래의 기존 REG_SZ 비밀번호들을 읽는다.
+// ① 값 이름에서 ID와 항목명을 구한다 → ② CRC 검증 → ③ HEX 복원.
+// ④ ID순 정렬/중복 검사 → ⑤ 전역 g_entries와 g_nextId 갱신.
+// 반환: true = 로드 성공(저장된 항목이 없어도 true), false = 손상·읽기 실패.
 bool LoadEntriesFromRegistry(
     std::vector<PasswordEntry>& entries = g_entries,
     unsigned int& nextId = g_nextId)
@@ -551,6 +558,10 @@ bool LoadEntriesFromRegistry(
 }
 
 // Delete one registry value, not the entire key.
+// 마스터 암호가 설정되지 않았을 때 암호(비밀번호) 삭제를 위해 사용되는 함수
+// REGISTRY_PATH의 "ID_항목명" 값 하나를 삭제한다.
+// 반환: true = 삭제 성공. 
+// 마스터 암호가 설정되었을 시에는 DeleteEncryptedEntryFromRegistry 사용해야 됨.
 bool DeleteEntryFromRegistry(const PasswordEntry& entry)
 {
     std::wstring valueName =
