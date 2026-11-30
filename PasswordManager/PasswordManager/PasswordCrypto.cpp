@@ -199,14 +199,14 @@ static bool DeriveAesKey(const std::wstring& password,
 }
 
 
-// 레지스트리에 REG_BINARY(바이너리 데이터) 형식으로 저장합니다.
+// AES-256-GCM 방식으로 바이트 데이터를 암호화하거나 복호화합니다.
+// 암호문은 레지스트리에 REG_BINARY(바이너리 데이터) 형식으로 저장합니다.
 // 저장 구조: [ PM01(4바이트) | Nonce(12바이트) | Tag(16바이트) | 암호문 ]
 //
 // 레지스트리 값의 이름(valueName)은 암호화하지 않지만,
-// valueName을 AAD(Additional Authenticated Data)로 사용하여 복호화 과정에서 변조 여부를 확인합니다.
+// valueName을 AAD(Additional Authenticated Data)로 사용하여 복호화 과정에서 변조 여부를 확인함.
 // The registry valueName is authenticated as AAD (not encrypted).
 // 
-// AES-256-GCM 방식으로 바이트 데이터를 암호화하거나 복호화합니다.
 // 암호화 또는 복호화에 성공하면 true, 실패하면 false를 반환합니다.
 static bool AesGcmTransform(bool encrypt, // true이면 암호화, false이면 복호화를 수행합니다.
     const std::array<BYTE, KEY_BYTES>& rawKey, // 암호화 및 복호화에 사용할 32 바이트(256 비트) 비밀 키.
@@ -223,69 +223,75 @@ static bool AesGcmTransform(bool encrypt, // true이면 암호화, false이면 �
         valueName.size() > (std::numeric_limits<ULONG>::max)() / sizeof(wchar_t))
         return false;
 
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_KEY_HANDLE aesKey = nullptr;
-    bool ok = false;
+    BCRYPT_ALG_HANDLE alg = nullptr; // Windows의 암호화 알고리즘을 사용하기 위한 핸들(식별자).
+    BCRYPT_KEY_HANDLE aesKey = nullptr; // Windows 암호화 API에서 사용될 AES 키 객체의 핸들(식별자). 
+    bool ok = false; // 암호화 혹은 복호화의 성공 여부를 저장하는 변수. 모든 작업이 정상적으로 끝나기 전까지는 실패 상태로 유지.
 
     do
     {
-        if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+        if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider( // Windows에서 제공하는 AES 암호화 알고리즘을 사용하기 위해, AES 알고리즘 공급자를 열고 그 핸들을 alg에 저장. AES를 사용할 준비 과정.
             &alg, BCRYPT_AES_ALGORITHM, nullptr, 0))) break;
-        if (!BCRYPT_SUCCESS(BCryptSetProperty(alg, BCRYPT_CHAINING_MODE,
+        if (!BCRYPT_SUCCESS(BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, // AES 암호화 알고리즘의 동작 모드를 GCM으로 설정
             reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
             sizeof(BCRYPT_CHAIN_MODE_GCM), 0))) break;
-        if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(
+        if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey( // 전달받은 32바이트 비밀 키(rawKey)를 이용하여 Windows 암호화 API에서 사용할 AES 키 객체를 생성.
             alg, &aesKey, nullptr, 0,
             const_cast<PUCHAR>(rawKey.data()), KEY_BYTES, 0))) break;
 
-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
-        BCRYPT_INIT_AUTH_MODE_INFO(info);
-        info.pbNonce = const_cast<PUCHAR>(nonce);
-        info.cbNonce = NONCE_BYTES;
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info; // AES-GCM 암호화 및 복호화에 필요한 추가 정보 저장을 위한 구조체 선언.
+        BCRYPT_INIT_AUTH_MODE_INFO(info); // 위 구조체의 각 항목을 Windows API가 요구하는 초기 상태로 설정
+        info.pbNonce = const_cast<PUCHAR>(nonce); // Nonce 관련. 암호화할 때는 새로운 Nonce를 사용하고, 복호화할 때는 암호화 당시 사용했던 Nonce를 그대로 사용해야 함.
+        info.cbNonce = NONCE_BYTES; // Nonce의 길이를 바이트 단위로 설정. (12 bytes)
         info.pbTag = tag;
-        info.cbTag = TAG_BYTES;
+        info.cbTag = TAG_BYTES; // 인증 태그의 길이를 바이트 단위로 설정. (16 bytes)
         info.pbAuthData = reinterpret_cast<PUCHAR>(
-            const_cast<wchar_t*>(valueName.data()));
+            const_cast<wchar_t*>(valueName.data())); // 레지스트리 값의 이름(valueName)을 AAD로 설정합니다. 
         info.cbAuthData = static_cast<ULONG>(valueName.size() * sizeof(wchar_t));
 
-        output.resize(input.size());
-        ULONG written = 0;
-        NTSTATUS status = encrypt
-            ? BCryptEncrypt(aesKey, const_cast<PUCHAR>(input.data()),
+        output.resize(input.size()); 
+        ULONG written = 0; // 실제로 암호화 또는 복호화된 데이터가 몇 바이트인지 전달받기 위한 변수
+        NTSTATUS status = encrypt // true면 암호화, false면 복호화
+            ? BCryptEncrypt(aesKey, const_cast<PUCHAR>(input.data()), // 암호화: 원본 데이터(input.data()) -> 암호문(output.data())
                 static_cast<ULONG>(input.size()), &info,
                 nullptr, 0, output.data(), static_cast<ULONG>(output.size()),
                 &written, 0)
-            : BCryptDecrypt(aesKey, const_cast<PUCHAR>(input.data()),
+            : BCryptDecrypt(aesKey, const_cast<PUCHAR>(input.data()), // 복호화: 암호문(input.data()) -> 원본 데이터(output.data())
                 static_cast<ULONG>(input.size()), &info,
                 nullptr, 0, output.data(), static_cast<ULONG>(output.size()),
                 &written, 0);
-        // ===== AES-GCM 인증 실패 확인 시작 =====
+        // ===== [AES-GCM 인증 실패인지 아닌지] 확인 시작 =====
         constexpr NTSTATUS AUTH_TAG_MISMATCH_STATUS =
             static_cast<NTSTATUS>(0xC000A002u);
 
-        if (!encrypt &&
-            authenticationRejected &&
-            status == AUTH_TAG_MISMATCH_STATUS)
+        if (!encrypt && // 1. 암호화가 아닌 복호화 작업을 수행했는가? -> 복호화할 때만 인증 태그 확인 과정이 필요함. 
+            authenticationRejected && // 2. 호출한 함수가 인증 실패 여부를 전달받기를 원하는가?
+            status == AUTH_TAG_MISMATCH_STATUS) // 3. Windows API가 반환한 오류가 인증 태그 불일치인가? -> 위 3가지 조건을 모두 만족하면 이 if문 안으로 들어옴.
         {
-            *authenticationRejected = true;
+            *authenticationRejected = true; // AES-GCM 인증에 실패했다는 사실을 호출한 함수에 전달. 단, 이것만으로 마스터 암호가 틀린 것인지 저장된 데이터가 변조된 것인지는 구분할 수 없음.
         }
-        // ===== AES-GCM 인증 실패 확인 끝 =====
+        // ===== [AES-GCM 인증 실패인지 아닌지] 확인 끝 =====
+
         ok = BCRYPT_SUCCESS(status) && written == input.size();
     } while (false);
 
     if (aesKey) BCryptDestroyKey(aesKey);
+
     if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-    if (!ok)
+
+    if (!ok) // [암호화 또는 복호화] 작업에 실패한 경우 들어오는 곳.
     {
+        // 실패 과정에서 생성되었을 수 있는 데이터(output 데이터)가 메모리에 남아 있지 않도록 해당 영역을 0으로 덮어씁니다.
+        // 특히 복호화에 실패한 경우 혹시라도 인증되지 않은 데이터를 메모리에 남겨 두지 않기 위해 필요합니다.
         if (!output.empty()) SecureZeroMemory(output.data(), output.size());
-        output.clear();
+        output.clear();// 결과 데이터(output)의 내용을 비워 줍니다. 
     }
-    return ok;
+
+    return ok; // [암호화 혹은 복호화]에 성공하면 true, 실패하면 false 반환
 }
 
 
 
-// 
+
 // 비밀번호를 AES-256-GCM으로 암호화합니다.
 // 암호화할 때마다 새로운 무작위 값(Nonce)을 생성하며,
 // 암호문이 변조되지 않았는지 확인할 인증 태그를 함께 생성합니다.
