@@ -1,5 +1,5 @@
 <h1 align="center">HEimdall: The secure password manager</h1>
-<p align="center">Powered by homomorphic encryption.</p>
+<p align="center">A hybrid architecture with AES and homomorphic encryption.</p>
 
 
 ### 현재 기능 간단 설명
