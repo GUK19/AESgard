@@ -1,5 +1,5 @@
 <h1 align="center">Privacy-preserving password manager, HEimdall</h1>
-<p align="center">A hybrid architecture with AES and homomorphic encryption.</p>
+<p align="center">A hybrid architecture with AES and HE.</p>
 
 ### References
 
