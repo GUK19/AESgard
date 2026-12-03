@@ -1,5 +1,10 @@
-<h1 align="center">HEimdall: The secure password manager</h1>
+<h1 align="center">Privacy-preserving password manager, HEimdall</h1>
 <p align="center">A hybrid architecture with AES and homomorphic encryption.</p>
+
+### References
+
+1. [Proton Pass](https://proton.me/pass) - Proton AG.
+2. [1Password](https://1password.com/) - AgileBits Inc.
 
 
 ### 현재 기능 간단 설명
